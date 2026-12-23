@@ -10,8 +10,7 @@ import statsmodels.api as sm
 from PIL import Image
 import easyocr, re, io
 
-st.set_page_config(page_title="CL-AI Clinical Decision Support", page_icon="🔬", layout="wide")
-
+st.set_page_config(page_title="AJAEB CL-AI", page_icon="🔬", layout="wide")
 @st.cache_resource
 def load_ocr():
     return easyocr.Reader(['en'], gpu=False)
@@ -83,7 +82,8 @@ except Exception as e:
     df_src, status = sample_data(), "⚠️ بيانات تجريبية"
 
 sc, mh, mr, acc_h, acc_r, cv_h, cv_r = train_models(df_src)
-st.title("🔬 نظام دعم القرار السريري لليشمانيا الجلدية (CL-AI)")
+st.title("🔬 AJAEB CL-AI: Cutaneous Leishmaniasis Clinical Decision Support")
+st.markdown("**Developed by: FATMA FATHI AJAEB | Ph.D. Research Project — Al-Khums, Libya**")
 
 c1, c2, c3, c4 = st.columns(4)
 c1.info(status)
@@ -143,7 +143,7 @@ with t1:
             h_txt, note = f"Fast Healing ({100 - hprob:.1f}%)", "Good expected response within standard timeframe."
             rc2.info(f"⚡ **معدل الالتئام المتوقع: سريع ({100 - hprob:.1f}%)**\n\nاستجابة متوقعة جيدة للعلاج القياسي.")
 
-        rep = f"CL-AI REPORT | ID: {pid} | Age: {age_in} | Gender: {gen_in}\nLesion: {size_in}mm, {dur_in}wks, {site_in}\nLab: S.pyogenes={sp_in}, CFU={cfu_in:,}, Resistance={res_in}, Parasite=+{para_in}\nRisk: {r_txt} -> {rec}\nHealing: {h_txt} -> {note}"
+rep = f"AJAEB CL-AI CLINICAL DECISION SUPPORT SYSTEM\nDeveloped by: FATMA FATHI AJAEB (Ph.D. Researcher - Al-Khums, Libya)\n============================================================\nID: {pid} | Age: {age_in} | Gender: {gen_in}\nLesion: {size_in}mm, {dur_in}wks, {site_in}\nLab: S.pyogenes={sp_in}, CFU={cfu_in:,}, Resistance={res_in}, Parasite=+{para_in}\nRisk: {r_txt} -> {rec}\nHealing: {h_txt} -> {note}"
         st.download_button("🖨️ تحميل تقرير المريض للطباعة", rep, f"Report_{pid}.txt")
 
 with t2:
