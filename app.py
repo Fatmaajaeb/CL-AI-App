@@ -6,205 +6,153 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
 from PIL import Image
-import easyocr
-import re
-import io
+import easyocr, re, io
 
 st.set_page_config(page_title="CL-AI Clinical Decision Support", page_icon="🔬", layout="wide")
 
 @st.cache_resource
-def load_ocr_reader():
+def load_ocr():
     return easyocr.Reader(['en'], gpu=False)
 
-def extract_lab_values_from_image(image_file):
-    reader = load_ocr_reader()
-    img = Image.open(image_file)
-    results = reader.readtext(np.array(img), detail=0)
-    full_text = " ".join(results)
-    extracted = {"raw_text": full_text}
-    
-    extracted["s_pyogenes"] = 1 if re.search(r'(pyogenes|streptococcus|positive|\+ve)', full_text, re.IGNORECASE) else 0
+def parse_image(img_file):
+    txt = " ".join(load_ocr().readtext(np.array(Image.open(img_file)), detail=0))
+    res = {"raw": txt, "sp": 1 if re.search(r'(pyogenes|streptococcus|positive|\+ve)', txt, re.I) else 0}
+    if m := re.search(r'(\d+(?:\.\d+)?)\s*(?:x\s*10\^?(\d+)|cfu)', txt, re.I):
+        res["cfu"] = max(10, min(int(float(m.group(1)) * (10 ** int(m.group(2) or 0))), 1000000000))
+    if m := re.search(r'(?:age|yr|years)[:\s]*(\d{1,3})', txt, re.I):
+        res["age"] = max(1, min(int(m.group(1)), 110))
+    if m := re.search(r'(\d+(?:\.\d+)?)\s*mm', txt, re.I):
+        res["size"] = max(1.0, min(float(m.group(1)), 150.0))
+    if m := re.search(r'\+([1-4])', txt):
+        res["para"] = int(m.group(1))
+    return res
 
-    cfu_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:x\s*10\^?(\d+)|cfu)', full_text, re.IGNORECASE)
-    if cfu_match:
-        base = float(cfu_match.group(1))
-        exp = int(cfu_match.group(2)) if cfu_match.group(2) else 0
-        val = int(base * (10 ** exp)) if exp > 0 else int(base)
-        extracted["cfu"] = max(10, min(val, 1000000000))
-
-    age_match = re.search(r'(?:age|yr|years)[:\s]*(\d{1,3})', full_text, re.IGNORECASE)
-    if age_match:
-        extracted["age"] = max(1, min(int(age_match.group(1)), 110))
-
-    size_match = re.search(r'(\d+(?:\.\d+)?)\s*mm', full_text, re.IGNORECASE)
-    if size_match:
-        extracted["size"] = max(1.0, min(float(size_match.group(1)), 150.0))
-
-    para_match = re.search(r'\+([1-4])', full_text)
-    if para_match:
-        extracted["parasite"] = int(para_match.group(1))
-
-    return extracted
-
-def get_sample_data():
+def sample_data():
     np.random.seed(42)
-    n_samples = 250
-    s_pyogenes = np.random.randint(0, 2, n_samples)
-    total_cfu = np.round(10 ** np.random.uniform(2.5, 7.0, n_samples), 0)
-    resistance = np.random.randint(0, 8, n_samples)
-    parasite = np.random.randint(1, 5, n_samples)
-    age = np.random.randint(5, 75, n_samples)
-    gender = np.random.randint(0, 2, n_samples)
-    duration = np.random.randint(1, 24, n_samples)
-    size = np.round(np.random.uniform(5.0, 50.0, n_samples), 1)
-    site = np.random.randint(1, 4, n_samples)
-
-    log_cfu = np.log10(total_cfu)
-    risk_score = (s_pyogenes * 2.5) + (log_cfu * 0.4) + (resistance * 0.5) + (parasite * 0.4) + (duration * 0.1)
-    y_risk = (risk_score > 6.5).astype(int)
-    heal_score = risk_score + (size * 0.05)
-    y_healing = (heal_score > 7.5).astype(int)
-
+    n = 250
+    sp = np.random.randint(0, 2, n)
+    cfu = np.round(10 ** np.random.uniform(2.5, 7.0, n), 0)
+    res = np.random.randint(0, 8, n)
+    para = np.random.randint(1, 5, n)
+    age = np.random.randint(5, 75, n)
+    gen = np.random.randint(0, 2, n)
+    dur = np.random.randint(1, 24, n)
+    size = np.round(np.random.uniform(5.0, 50.0, n), 1)
+    site = np.random.randint(1, 4, n)
+    r_score = (sp * 2.5) + (np.log10(cfu) * 0.4) + (res * 0.5) + (para * 0.4) + (dur * 0.1)
     return pd.DataFrame({
-        'S_pyogenes': s_pyogenes, 'Total_CFU': total_cfu, 'Resistance_Score': resistance,
-        'Parasite_Load': parasite, 'Age': age, 'Gender': gender,
-        'Lesion_Duration': duration, 'Lesion_Size': size, 'Anatomical_Site': site,
-        'Healing_Rate': y_healing, 'Complication_Risk': y_risk
+        'S_pyogenes': sp, 'Total_CFU': cfu, 'Resistance_Score': res, 'Parasite_Load': para,
+        'Age': age, 'Gender': gen, 'Lesion_Duration': dur, 'Lesion_Size': size,
+        'Anatomical_Site': site, 'Healing_Rate': ((r_score + size * 0.05) > 7.5).astype(int),
+        'Complication_Risk': (r_score > 6.5).astype(int)
     })
 
-def train_ann_models(df):
-    data = df.copy()
-    data['Log_CFU'] = np.log10(data['Total_CFU'].replace(0, 1))
-    features = ['S_pyogenes', 'Log_CFU', 'Resistance_Score', 'Parasite_Load', 
-                'Age', 'Gender', 'Lesion_Duration', 'Lesion_Size', 'Anatomical_Site']
-    X = data[features]
-    y_heal = data['Healing_Rate']
-    y_risk = data['Complication_Risk']
-
-    X_train, X_test, y_h_train, y_h_test, y_r_train, y_r_test = train_test_split(
-        X, y_heal, y_risk, test_size=0.2, random_state=42
-    )
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
-
-    mlp_heal = MLPClassifier(hidden_layer_sizes=(16, 8), activation='relu', alpha=0.01, max_iter=1500, random_state=42)
-    mlp_heal.fit(X_train_scaled, y_h_train)
-
-    mlp_risk = MLPClassifier(hidden_layer_sizes=(16, 8), activation='relu', alpha=0.01, max_iter=1500, random_state=42)
-    mlp_risk.fit(X_train_scaled, y_r_train)
-
-    acc_heal = accuracy_score(y_h_test, mlp_heal.predict(X_test_scaled)) * 100
-    acc_risk = accuracy_score(y_r_test, mlp_risk.predict(X_test_scaled)) * 100
-    return scaler, mlp_heal, mlp_risk, acc_heal, acc_risk
+def train_models(df):
+    d = df.copy()
+    d['Log_CFU'] = np.log10(d['Total_CFU'].replace(0, 1))
+    cols = ['S_pyogenes', 'Log_CFU', 'Resistance_Score', 'Parasite_Load', 'Age', 'Gender', 'Lesion_Duration', 'Lesion_Size', 'Anatomical_Site']
+    X_tr, X_te, yh_tr, yh_te, yr_tr, yr_te = train_test_split(d[cols], d['Healing_Rate'], d['Complication_Risk'], test_size=0.2, random_state=42)
+    sc = StandardScaler()
+    X_tr_s, X_te_s = sc.fit_transform(X_tr), sc.transform(X_te)
+    mh = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42).fit(X_tr_s, yh_tr)
+    mr = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42).fit(X_tr_s, yr_tr)
+    return sc, mh, mr, accuracy_score(yh_te, mh.predict(X_te_s)) * 100, accuracy_score(yr_te, mr.predict(X_te_s)) * 100
 
 with st.sidebar:
     st.header("📂 إدارة بيانات البحث (Excel)")
-    uploaded_file = st.file_uploader("ارفعي ملف Excel (.xlsx) لتدريب النموذج", type=["xlsx"])
-    
-    template_df = get_sample_data().head(5)
-    excel_buffer = io.BytesIO()
-    with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
-        template_df.to_excel(writer, index=False, sheet_name='Patients_Data')
-    
-    st.download_button(
-        label="📥 تحميل قالب Excel جاهز للتعبئة",
-        data=excel_buffer.getvalue(),
-        file_name="CL_Research_Template.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
-    st.divider()
+    up_file = st.file_uploader("ارفعي ملف Excel (.xlsx) لتدريب النموذج", type=["xlsx"])
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine='openpyxl') as w:
+        sample_data().head(5).to_excel(w, index=False, sheet_name='Patients_Data')
+    st.download_button("📥 تحميل قالب Excel جاهز للتعبئة", buf.getvalue(), "CL_Research_Template.xlsx")
     st.info("**دليل الرموز:**\n- `S_pyogenes`: 1 موجود / 0 غير موجود\n- `Gender`: 1 ذكر / 0 أنثى\n- `Anatomical_Site`: 1 وجه / 2 أطراف / 3 جذع\n- `Healing_Rate`: 0 سريع / 1 بطيء\n- `Complication_Risk`: 0 منخفض / 1 مرتفع")
 
-if uploaded_file is not None:
-    try:
-        df_source = pd.read_excel(uploaded_file)
-        data_status = f"✅ تم التدريب على بياناتكِ الحقيقية ({len(df_source)} حالة)"
-    except Exception as e:
-        st.error(f"خطأ في قراءة الملف: {e}")
-        df_source = get_sample_data()
-        data_status = "⚠️ تم الرجوع للبيانات التجريبية"
-else:
-    df_source = get_sample_data()
-    data_status = "ℹ️ يعمل حالياً بالبيانات التجريبية (250 حالة)"
+try:
+    df_src = pd.read_excel(up_file) if up_file else sample_data()
+    status = f"✅ تم التدريب على بياناتكِ الحقيقية ({len(df_src)} حالة)" if up_file else "ℹ️ يعمل بالبيانات التجريبية (250 حالة)"
+except Exception as e:
+    st.error(f"خطأ في الملف: {e}")
+    df_src, status = sample_data(), "⚠️ تم الرجوع للبيانات التجريبية"
 
-scaler, mlp_heal, mlp_risk, acc_heal, acc_risk = train_ann_models(df_source)
-
+sc, mh, mr, acc_h, acc_r = train_models(df_src)
 st.title("🔬 نظام دعم القرار السريري لليشمانيا الجلدية (CL-AI)")
+c1, c2, c3 = st.columns(3)
+c1.info(status)
+c2.metric("دقة التنبؤ بمعدل الالتئام", f"{acc_h:.1f}%")
+c3.metric("دقة التنبؤ بخطر المضاعفات", f"{acc_r:.1f}%")
 
-m1, m2, m3 = st.columns(3)
-m1.info(data_status)
-m2.metric("دقة التنبؤ بمعدل الالتئام", f"{acc_heal:.1f}%")
-m3.metric("دقة التنبؤ بخطر المضاعفات", f"{acc_risk:.1f}%")
+t1, t2 = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 الرسوم البيانية وإحصائيات البحث"])
 
-tab_predict, tab_charts = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 الرسوم البيانية وإحصائيات البحث"])
-
-with tab_predict:
-    with st.expander("📸 استخراج البيانات تلقائياً من صورة ورقة المختبر (OCR)", expanded=False):
-        st.write("ارفعي صورة واضحة لورقة التحاليل (مكتوبة بالإنجليزية) وسيحاول النظام تعبئة الخانات تلقائياً:")
-        lab_image = st.file_uploader("اختاري صورة أو التقطيها بالكاميرا", type=["png", "jpg", "jpeg"])
-        
-        if lab_image is not None:
-            st.image(lab_image, caption="الصورة المرفوعة", width=300)
+with t1:
+    with st.expander("📸 استخراج البيانات تلقائياً من صورة ورقة المختبر (OCR)"):
+        img_in = st.file_uploader("ارفعي صورة واضحة لورقة التحاليل (بالإنجليزية)", type=["png", "jpg", "jpeg"])
+        if img_in:
+            st.image(img_in, width=250)
             if st.button("🪄 قراءة الأرقام من الصورة"):
-                with st.spinner("جاري تحليل الصورة واستخراج النصوص..."):
-                    ocr_data = extract_lab_values_from_image(lab_image)
-                    st.session_state["ocr_data"] = ocr_data
-                    st.success("تمت قراءة الصورة! راجعي الخانات أدناه وعدّلي أي رقم إذا لزم الأمر.")
-                    with st.expander("عرض النص الخام المستخرج من الصورة"):
-                        st.text(ocr_data.get("raw_text", ""))
+                with st.spinner("جاري استخراج البيانات..."):
+                    st.session_state["ocr"] = parse_image(img_in)
+                    st.success("تمت القراءة! راجعي القيم أدناه.")
+                    st.text(st.session_state["ocr"].get("raw", ""))
 
-    ocr = st.session_state.get("ocr_data", {})
-    col_lab, col_clin = st.columns(2)
-
-    with col_lab:
+    ocr = st.session_state.get("ocr", {})
+    cl, cc = st.columns(2)
+    with cl:
         st.subheader("🧫 1. النتائج الميكروبيولوجية")
-        patient_id = st.text_input("رقم/رمز المريض (Patient ID)", value="PT-001")
-        s_pyogenes_in = st.selectbox("بكتيريا Streptococcus pyogenes", ["غير موجودة (Negative)", "موجودة (Positive)"], index=ocr.get("s_pyogenes", 0))
-        cfu_in = st.number_input("إجمالي العد البكتيري (CFU/mL)", min_value=10, max_value=1000000000, value=ocr.get("cfu", 50000), step=5000)
+        pid = st.text_input("رقم المريض (Patient ID)", "PT-001")
+        sp_in = st.selectbox("بكتيريا S. pyogenes", ["غير موجودة (Negative)", "موجودة (Positive)"], index=ocr.get("sp", 0))
+        cfu_in = st.number_input("العد البكتيري الكلي (CFU/mL)", 10, 1000000000, ocr.get("cfu", 50000), step=5000)
         res_in = st.slider("عدد المضادات المقاومة (Resistance Score)", 0, 12, 3)
-        para_in = st.selectbox("كثافة الطفيلي تحت المجهر (Giemsa)", [1, 2, 3, 4], index=ocr.get("parasite", 1) - 1, format_func=lambda x: f"+{x}")
-
-    with col_clin:
+        para_in = st.selectbox("كثافة الطفيلي (Giemsa)", [1, 2, 3, 4], index=ocr.get("para", 1) - 1, format_func=lambda x: f"+{x}")
+    with cc:
         st.subheader("🩺 2. البيانات السريرية")
-        age_in = st.number_input("عمر المريض (سنة)", min_value=1, max_value=110, value=ocr.get("age", 28))
-        gender_in = st.radio("الجنس", ["ذكر (Male)", "أنثى (Female)"], horizontal=True)
-        dur_in = st.number_input("مدة القرحة (بالأسابيع)", min_value=1, max_value=100, value=5)
-        size_in = st.number_input("قطر القرحة (mm)", min_value=1.0, max_value=150.0, value=ocr.get("size", 18.5))
-        site_in = st.selectbox("مكان الإصابة (Anatomical Site)", ["الوجه والرقبة", "الأطراف (اليدين/الرجلين)", "الجذع"])
-
-    st.divider()
+        age_in = st.number_input("عمر المريض (سنة)", 1, 110, ocr.get("age", 28))
+        gen_in = st.radio("الجنس", ["ذكر (Male)", "أنثى (Female)"], horizontal=True)
+        dur_in = st.number_input("مدة القرحة (بالأسابيع)", 1, 100, 5)
+        size_in = st.number_input("قطر القرحة (mm)", 1.0, 150.0, ocr.get("size", 18.5))
+        site_in = st.selectbox("مكان الإصابة", ["الوجه والرقبة", "الأطراف (اليدين/الرجلين)", "الجذع"])
 
     if st.button("🔍 إجراء التحليل التنبؤي وإصدار التقرير", type="primary", use_container_width=True):
-        s_val = 1 if "موجودة" in s_pyogenes_in else 0
-        log_cfu_val = np.log10(max(cfu_in, 1))
-        gender_val = 1 if "ذكر" in gender_in else 0
-        site_map = {"الوجه والرقبة": 1, "الأطراف (اليدين/الرجلين)": 2, "الجذع": 3}
-        site_val = site_map[site_in]
+        s_map = {"الوجه والرقبة": 1, "الأطراف (اليدين/الرجلين)": 2, "الجذع": 3}
+        x_in = sc.transform(pd.DataFrame([{'S_pyogenes': 1 if "موجودة" in sp_in else 0, 'Log_CFU': np.log10(max(cfu_in, 1)), 'Resistance_Score': res_in, 'Parasite_Load': para_in, 'Age': age_in, 'Gender': 1 if "ذكر" in gen_in else 0, 'Lesion_Duration': dur_in, 'Lesion_Size': size_in, 'Anatomical_Site': s_map[site_in]}]))
+        hp, hprob = mh.predict(x_in)[0], mh.predict_proba(x_in)[0][1] * 100
+        rp, rprob = mr.predict(x_in)[0], mr.predict_proba(x_in)[0][1] * 100
 
-        input_df = pd.DataFrame([{
-            'S_pyogenes': s_val, 'Log_CFU': log_cfu_val, 'Resistance_Score': res_in,
-            'Parasite_Load': para_in, 'Age': age_in, 'Gender': gender_val,
-            'Lesion_Duration': dur_in, 'Lesion_Size': size_in, 'Anatomical_Site': site_val
-        }])
-
-        input_scaled = scaler.transform(input_df)
-        heal_pred = mlp_heal.predict(input_scaled)[0]
-        heal_prob = mlp_heal.predict_proba(input_scaled)[0][1] * 100
-        risk_pred = mlp_risk.predict(input_scaled)[0]
-        risk_prob = mlp_risk.predict_proba(input_scaled)[0][1] * 100
-
-        st.subheader(f"📋 التقرير التنبؤي للحالة: {patient_id}")
-        r_col1, r_col2 = st.columns(2)
-
-        if risk_pred == 1:
-            risk_text = f"High Risk ({risk_prob:.1f}%)"
-            rec_text = "Immediate antibiotic intervention recommended based on AST."
-            r_col1.error(f"⚠️ **خطر المضاعفات الثانوية: مرتفع ({risk_prob:.1f}%)**\n\nيُوصى بالتدخل الفوري بالمضادات الحيوية بناءً على نتيجة اختبار الحساسية (AST).")
+        st.subheader(f"📋 التقرير التنبؤي للحالة: {pid}")
+        rc1, rc2 = st.columns(2)
+        if rp == 1:
+            r_txt, rec = f"High Risk ({rprob:.1f}%)", "Immediate antibiotic intervention based on AST."
+            rc1.error(f"⚠️ **خطر المضاعفات الثانوية: مرتفع ({rprob:.1f}%)**\n\nيُوصى بالتدخل الفوري بالمضادات الحيوية بناءً على اختبار الحساسية.")
         else:
-            risk_text = f"Low Risk ({risk_prob:.1f}%)"
-            rec_text = "No urgent systemic antibiotics needed; standard antileishmanial care."
-            r_col1.success(f"✅ **خطر المضاعفات الثانوية: منخفض ({risk_prob:.1f}%)**\n\nلا حاجة لمضادات حيوية جهازية عاجلة، يُكتفى بالعلاج القياسي لليشمانيا والعناية الموضعية.")
+            r_txt, rec = f"Low Risk ({rprob:.1f}%)", "Standard antileishmanial care; no urgent antibiotics."
+            rc1.success(f"✅ **خطر المضاعفات الثانوية: منخفض ({rprob:.1f}%)**\n\nلا حاجة لمضادات جهازية عاجلة، يُكتفى بالعلاج القياسي.")
 
-        if heal_pred == 1:
-            heal_text = f"Prolonged / Chronic ({heal_prob:.1f}%)"
+        if hp == 1:
+            h_txt, note = f"Prolonged / Chronic ({hprob:.1f}%)", "High risk of delayed healing or scarring."
+            rc2.warning(f"⏳ **معدل الالتئام المتوقع: بطيء ({hprob:.1f}%)**\n\nاحتمالية مرتفعة لتأخر الشفاء أو التندب؛ يتطلب متابعة دقيقة.")
+        else:
+            h_txt, note = f"Fast Healing ({100 - hprob:.1f}%)", "Good expected response within standard timeframe."
+            rc2.info(f"⚡ **معدل الالتئام المتوقع: سريع ({100 - hprob:.1f}%)**\n\nاستجابة متوقعة جيدة للعلاج القياسي.")
+
+        rep = f"CL-AI REPORT | ID: {pid} | Age: {age_in} | Gender: {gen_in}\nLesion: {size_in}mm, {dur_in}wks, {site_in}\nLab: S.pyogenes={sp_in}, CFU={cfu_in:,}, Resistance={res_in}, Parasite=+{para_in}\nRisk: {r_txt} -> {rec}\nHealing: {h_txt} -> {note}"
+        st.download_button("🖨️ تحميل تقرير المريض للطباعة", rep, f"Report_{pid}.txt")
+
+with t2:
+    st.subheader("📊 التحليل الإحصائي والبياني لبيانات الدراسة")
+    g1, g2 = st.columns(2)
+    with g1:
+        st.markdown("**1. بكتيريا S. pyogenes ومعدل الالتئام**")
+        d1 = df_src.groupby(['S_pyogenes', 'Healing_Rate']).size().unstack(fill_value=0)
+        d1.index, d1.columns = ['سالب (-)', 'موجب (+)'], ['التئام سريع', 'التئام بطيء']
+        st.bar_chart(d1)
+    with g2:
+        st.markdown("**2. توزيع مقاومة المضادات الحيوية (Resistance Score)**")
+        st.bar_chart(df_src['Resistance_Score'].value_counts().sort_index())
+    g3, g4 = st.columns(2)
+    with g3:
+        st.markdown("**3. كثافة الطفيلي مقابل خطر المضاعفات**")
+        d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
+        d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
+        st.bar_chart(d3)
+    with g4:
+        st.markdown("**4. ملخص الإحصاء الوصفي**")
+        st.dataframe(df_src[['Age', 'Lesion_Duration', 'Lesion_Size', 'Resistance_Score']].describe().loc[['mean', 'std', 'min', 'max']].round(2), use_container_width=True)
