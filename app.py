@@ -168,13 +168,14 @@ with t2:
             st.dataframe(res_df, use_container_width=True)
         except Exception:
             st.warning("يتطلب الانحدار اللوجستي تنوعاً كافياً في البيانات المرفوعة لحساب نسب الأرجحية.")
-    g3, g4 = st.columns(2)
+        g3, g4 = st.columns(2)
     with g3:
         st.markdown("**3. كثافة الطفيلي مقابل خطر المضاعفات**")
-d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
-d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
-st.bar_chart(d3)
-with g4:
-st.markdown("4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)")
-corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
-st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
+        d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
+        d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
+        st.bar_chart(d3)
+    with g4:
+        st.markdown("**4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)**")
+        corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
+        st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
+
