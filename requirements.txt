@@ -5,3 +5,4 @@ numpy
 openpyxl
 easyocr
 Pillow
+scipy
