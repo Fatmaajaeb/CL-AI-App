@@ -6,3 +6,4 @@ openpyxl
 easyocr
 Pillow
 scipy
+statsmodels
