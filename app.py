@@ -11,6 +11,7 @@ from PIL import Image
 import easyocr, re, io
 
 st.set_page_config(page_title="AJAEB CL-AI", page_icon="🔬", layout="wide")
+
 @st.cache_resource
 def load_ocr():
     return easyocr.Reader(['en'], gpu=False)
@@ -143,7 +144,7 @@ with t1:
             h_txt, note = f"Fast Healing ({100 - hprob:.1f}%)", "Good expected response within standard timeframe."
             rc2.info(f"⚡ **معدل الالتئام المتوقع: سريع ({100 - hprob:.1f}%)**\n\nاستجابة متوقعة جيدة للعلاج القياسي.")
 
-rep = f"AJAEB CL-AI CLINICAL DECISION SUPPORT SYSTEM\nDeveloped by: FATMA FATHI AJAEB (Ph.D. Researcher - Al-Khums, Libya)\n============================================================\nID: {pid} | Age: {age_in} | Gender: {gen_in}\nLesion: {size_in}mm, {dur_in}wks, {site_in}\nLab: S.pyogenes={sp_in}, CFU={cfu_in:,}, Resistance={res_in}, Parasite=+{para_in}\nRisk: {r_txt} -> {rec}\nHealing: {h_txt} -> {note}"
+        rep = f"AJAEB CL-AI CLINICAL DECISION SUPPORT SYSTEM\nDeveloped by: FATMA FATHI AJAEB (Ph.D. Researcher - Al-Khums, Libya)\n============================================================\nID: {pid} | Age: {age_in} | Gender: {gen_in}\nLesion: {size_in}mm, {dur_in}wks, {site_in}\nLab: S.pyogenes={sp_in}, CFU={cfu_in:,}, Resistance={res_in}, Parasite=+{para_in}\nRisk: {r_txt} -> {rec}\nHealing: {h_txt} -> {note}"
         st.download_button("🖨️ تحميل تقرير المريض للطباعة", rep, f"Report_{pid}.txt")
 
 with t2:
@@ -168,7 +169,7 @@ with t2:
             st.dataframe(res_df, use_container_width=True)
         except Exception:
             st.warning("يتطلب الانحدار اللوجستي تنوعاً كافياً في البيانات المرفوعة لحساب نسب الأرجحية.")
-        g3, g4 = st.columns(2)
+    g3, g4 = st.columns(2)
     with g3:
         st.markdown("**3. كثافة الطفيلي مقابل خطر المضاعفات**")
         d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
@@ -178,4 +179,3 @@ with t2:
         st.markdown("**4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)**")
         corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
         st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
-
