@@ -5,6 +5,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
+from scipy.stats import chi2_contingency
 from PIL import Image
 import easyocr, re, io
 
@@ -81,7 +82,7 @@ c1.info(status)
 c2.metric("دقة التنبؤ بمعدل الالتئام", f"{acc_h:.1f}%")
 c3.metric("دقة التنبؤ بخطر المضاعفات", f"{acc_r:.1f}%")
 
-t1, t2 = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 الرسوم البيانية وإحصائيات البحث"])
+t1, t2 = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 التحليل الإحصائي والرسوم البيانية"])
 
 with t1:
     with st.expander("📸 استخراج البيانات تلقائياً من صورة ورقة المختبر (OCR)"):
@@ -137,13 +138,16 @@ with t1:
         st.download_button("🖨️ تحميل تقرير المريض للطباعة", rep, f"Report_{pid}.txt")
 
 with t2:
-    st.subheader("📊 التحليل الإحصائي والبياني لبيانات الدراسة")
+    st.subheader("📊 التحليل الإحصائي المتقدم واختبار الفرضيات")
     g1, g2 = st.columns(2)
     with g1:
-        st.markdown("**1. بكتيريا S. pyogenes ومعدل الالتئام**")
+        st.markdown("**1. بكتيريا S. pyogenes ومعدل الالتئام (Chi-Square Test)**")
         d1 = df_src.groupby(['S_pyogenes', 'Healing_Rate']).size().unstack(fill_value=0)
+        chi2, p_val, _, _ = chi2_contingency(d1)
         d1.index, d1.columns = ['سالب (-)', 'موجب (+)'], ['التئام سريع', 'التئام بطيء']
         st.bar_chart(d1)
+        sig_msg = "دلالة إحصائية معنوية (Significant)" if p_val < 0.05 else "غير دال إحصائياً (Not Significant)"
+        st.info(f"**قيمة كاي تربيع ($\chi^2$):** {chi2:.2f} | **قيمة الاحتمالية ($p$-value):** {p_val:.4f} ({sig_msg})")
     with g2:
         st.markdown("**2. توزيع مقاومة المضادات الحيوية (Resistance Score)**")
         st.bar_chart(df_src['Resistance_Score'].value_counts().sort_index())
@@ -154,5 +158,6 @@ with t2:
         d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
         st.bar_chart(d3)
     with g4:
-        st.markdown("**4. ملخص الإحصاء الوصفي**")
-        st.dataframe(df_src[['Age', 'Lesion_Duration', 'Lesion_Size', 'Resistance_Score']].describe().loc[['mean', 'std', 'min', 'max']].round(2), use_container_width=True)
+        st.markdown("**4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)**")
+        corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
+        st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
