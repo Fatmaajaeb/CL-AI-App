@@ -1,11 +1,12 @@
 import streamlit as st
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.preprocessing import StandardScaler
 from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
 from scipy.stats import chi2_contingency
+import statsmodels.api as sm
 from PIL import Image
 import easyocr, re, io
 
@@ -52,12 +53,18 @@ def train_models(df):
     d = df.copy()
     d['Log_CFU'] = np.log10(d['Total_CFU'].replace(0, 1))
     cols = ['S_pyogenes', 'Log_CFU', 'Resistance_Score', 'Parasite_Load', 'Age', 'Gender', 'Lesion_Duration', 'Lesion_Size', 'Anatomical_Site']
-    X_tr, X_te, yh_tr, yh_te, yr_tr, yr_te = train_test_split(d[cols], d['Healing_Rate'], d['Complication_Risk'], test_size=0.2, random_state=42)
+    X, yh, yr = d[cols], d['Healing_Rate'], d['Complication_Risk']
+    X_tr, X_te, yh_tr, yh_te, yr_tr, yr_te = train_test_split(X, yh, yr, test_size=0.2, random_state=42)
     sc = StandardScaler()
+    X_all_s = sc.fit_transform(X)
     X_tr_s, X_te_s = sc.fit_transform(X_tr), sc.transform(X_te)
-    mh = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42).fit(X_tr_s, yh_tr)
-    mr = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42).fit(X_tr_s, yr_tr)
-    return sc, mh, mr, accuracy_score(yh_te, mh.predict(X_te_s)) * 100, accuracy_score(yr_te, mr.predict(X_te_s)) * 100
+    mh = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42)
+    mr = MLPClassifier(hidden_layer_sizes=(16, 8), alpha=0.01, max_iter=1500, random_state=42)
+    cv_h = cross_val_score(mh, X_all_s, yh, cv=5).mean() * 100
+    cv_r = cross_val_score(mr, X_all_s, yr, cv=5).mean() * 100
+    mh.fit(X_tr_s, yh_tr)
+    mr.fit(X_tr_s, yr_tr)
+    return sc, mh, mr, accuracy_score(yh_te, mh.predict(X_te_s)) * 100, accuracy_score(yr_te, mr.predict(X_te_s)) * 100, cv_h, cv_r
 
 with st.sidebar:
     st.header("📂 إدارة بيانات البحث (Excel)")
@@ -70,19 +77,21 @@ with st.sidebar:
 
 try:
     df_src = pd.read_excel(up_file) if up_file else sample_data()
-    status = f"✅ تم التدريب على بياناتكِ الحقيقية ({len(df_src)} حالة)" if up_file else "ℹ️ يعمل بالبيانات التجريبية (250 حالة)"
+    status = f"✅ بيانات حقيقية ({len(df_src)} حالة)" if up_file else "ℹ️ بيانات تجريبية (250 حالة)"
 except Exception as e:
     st.error(f"خطأ في الملف: {e}")
-    df_src, status = sample_data(), "⚠️ تم الرجوع للبيانات التجريبية"
+    df_src, status = sample_data(), "⚠️ بيانات تجريبية"
 
-sc, mh, mr, acc_h, acc_r = train_models(df_src)
+sc, mh, mr, acc_h, acc_r, cv_h, cv_r = train_models(df_src)
 st.title("🔬 نظام دعم القرار السريري لليشمانيا الجلدية (CL-AI)")
-c1, c2, c3 = st.columns(3)
-c1.info(status)
-c2.metric("دقة التنبؤ بمعدل الالتئام", f"{acc_h:.1f}%")
-c3.metric("دقة التنبؤ بخطر المضاعفات", f"{acc_r:.1f}%")
 
-t1, t2 = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 التحليل الإحصائي والرسوم البيانية"])
+c1, c2, c3, c4 = st.columns(4)
+c1.info(status)
+c2.metric("دقة الالتئام (Test / 5-Fold CV)", f"{acc_h:.1f}% / {cv_h:.1f}%")
+c3.metric("دقة المضاعفات (Test / 5-Fold CV)", f"{acc_r:.1f}% / {cv_r:.1f}%")
+c4.metric("حجم العينة (Sample Size)", f"{len(df_src)} مريض")
+
+t1, t2 = st.tabs(["🩺 التشخيص التنبؤي وقراءة الصور", "📊 التحليل الإحصائي المتقدم"])
 
 with t1:
     with st.expander("📸 استخراج البيانات تلقائياً من صورة ورقة المختبر (OCR)"):
@@ -146,18 +155,26 @@ with t2:
         chi2, p_val, _, _ = chi2_contingency(d1)
         d1.index, d1.columns = ['سالب (-)', 'موجب (+)'], ['التئام سريع', 'التئام بطيء']
         st.bar_chart(d1)
-        sig_msg = "دلالة إحصائية معنوية (Significant)" if p_val < 0.05 else "غير دال إحصائياً (Not Significant)"
-        st.info(f"**قيمة كاي تربيع ($\chi^2$):** {chi2:.2f} | **قيمة الاحتمالية ($p$-value):** {p_val:.4f} ({sig_msg})")
+        sig_msg = "دال إحصائياً (Significant)" if p_val < 0.05 else "غير دال إحصائياً"
+        st.info(f"**Chi-Square ($\chi^2$):** {chi2:.2f} | **$p$-value:** {p_val:.4f} ({sig_msg})")
     with g2:
-        st.markdown("**2. توزيع مقاومة المضادات الحيوية (Resistance Score)**")
-        st.bar_chart(df_src['Resistance_Score'].value_counts().sort_index())
+        st.markdown("**2. الانحدار اللوجستي لخطر المضاعفات (Odds Ratios)**")
+        try:
+            d_log = df_src.copy()
+            d_log['Log_CFU'] = np.log10(d_log['Total_CFU'].replace(0, 1))
+            X_log = sm.add_constant(d_log[['S_pyogenes', 'Log_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size']])
+            logit_mod = sm.Logit(d_log['Complication_Risk'], X_log).fit(disp=False)
+            res_df = pd.DataFrame({'Odds Ratio (OR)': np.exp(logit_mod.params).round(2), 'P-value': logit_mod.pvalues.round(4)}).drop('const')
+            st.dataframe(res_df, use_container_width=True)
+        except Exception:
+            st.warning("يتطلب الانحدار اللوجستي تنوعاً كافياً في البيانات المرفوعة لحساب نسب الأرجحية.")
     g3, g4 = st.columns(2)
     with g3:
         st.markdown("**3. كثافة الطفيلي مقابل خطر المضاعفات**")
-        d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
-        d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
-        st.bar_chart(d3)
-    with g4:
-        st.markdown("**4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)**")
-        corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
-        st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
+d3 = df_src.groupby(['Parasite_Load', 'Complication_Risk']).size().unstack(fill_value=0)
+d3.index, d3.columns = [f"+{i}" for i in d3.index], ['خطر منخفض', 'خطر مرتفع']
+st.bar_chart(d3)
+with g4:
+st.markdown("4. مصفوفة الارتباط بين المتغيرات (Correlation Matrix)")
+corr_cols = ['S_pyogenes', 'Total_CFU', 'Resistance_Score', 'Parasite_Load', 'Lesion_Size', 'Healing_Rate', 'Complication_Risk']
+st.dataframe(df_src[corr_cols].corr().round(2), use_container_width=True)
