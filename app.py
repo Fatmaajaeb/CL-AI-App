@@ -7,12 +7,8 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
 import io
 
-# إعدادات الصفحة الأساسية
 st.set_page_config(page_title="CL-AI Clinical Decision Support", page_icon="🔬", layout="wide")
 
-# ==========================================
-# دالة توليد بيانات تجريبية في حال عدم رفع ملف
-# ==========================================
 def get_sample_data():
     np.random.seed(42)
     n_samples = 250
@@ -34,30 +30,17 @@ def get_sample_data():
     y_healing = (heal_score > 7.5).astype(int)
 
     return pd.DataFrame({
-        'S_pyogenes': s_pyogenes,
-        'Total_CFU': total_cfu,
-        'Resistance_Score': resistance,
-        'Parasite_Load': parasite,
-        'Age': age,
-        'Gender': gender,
-        'Lesion_Duration': duration,
-        'Lesion_Size': size,
-        'Anatomical_Site': site,
-        'Healing_Rate': y_healing,
-        'Complication_Risk': y_risk
+        'S_pyogenes': s_pyogenes, 'Total_CFU': total_cfu, 'Resistance_Score': resistance,
+        'Parasite_Load': parasite, 'Age': age, 'Gender': gender,
+        'Lesion_Duration': duration, 'Lesion_Size': size, 'Anatomical_Site': site,
+        'Healing_Rate': y_healing, 'Complication_Risk': y_risk
     })
 
-# ==========================================
-# دالة تدريب الشبكة العصبية (ANN - MLP)
-# ==========================================
 def train_ann_models(df):
     data = df.copy()
-    # تحويل العد البكتيري إلى لوغاريتم عشري لتحسين دقة الشبكة العصبية
     data['Log_CFU'] = np.log10(data['Total_CFU'].replace(0, 1))
-    
     features = ['S_pyogenes', 'Log_CFU', 'Resistance_Score', 'Parasite_Load', 
                 'Age', 'Gender', 'Lesion_Duration', 'Lesion_Size', 'Anatomical_Site']
-    
     X = data[features]
     y_heal = data['Healing_Rate']
     y_risk = data['Complication_Risk']
@@ -70,7 +53,6 @@ def train_ann_models(df):
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
-    # بناء وتدريب الشبكة العصبية (طبقتين مخفيتين 16 و 8)
     mlp_heal = MLPClassifier(hidden_layer_sizes=(16, 8), activation='relu', alpha=0.01, max_iter=1500, random_state=42)
     mlp_heal.fit(X_train_scaled, y_h_train)
 
@@ -82,16 +64,11 @@ def train_ann_models(df):
 
     return scaler, mlp_heal, mlp_risk, acc_heal, acc_risk
 
-# ==========================================
-# القائمة الجانبية (Sidebar) لرفع البيانات
-# ==========================================
 with st.sidebar:
     st.header("📂 إدارة بيانات البحث (Excel)")
     st.markdown("ارفعي ملف Excel الخاص بمرضاكِ لتدريب الشبكة العصبية عليه مباشرة، أو استخدمي البيانات الافتراضية للتجربة.")
-    
     uploaded_file = st.file_uploader("اختر ملف Excel (.xlsx)", type=["xlsx"])
     
-    # زر لتحميل قالب Excel فارغ بالأسماء الصحيحة للأعمدة
     template_df = get_sample_data().head(5)
     excel_buffer = io.BytesIO()
     with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
@@ -106,7 +83,6 @@ with st.sidebar:
     st.divider()
     st.info("**دليل الرموز في ملف Excel:**\n- `S_pyogenes`: 1 موجود / 0 غير موجود\n- `Gender`: 1 ذكر / 0 أنثى\n- `Anatomical_Site`: 1 وجه / 2 أطراف / 3 جذع\n- `Healing_Rate`: 0 سريع / 1 بطيء\n- `Complication_Risk`: 0 منخفض / 1 مرتفع")
 
-# تحديد مصدر البيانات (ملف مرفوع أم تجريبي)
 if uploaded_file is not None:
     try:
         df_source = pd.read_excel(uploaded_file)
@@ -119,16 +95,11 @@ else:
     df_source = get_sample_data()
     data_status = "ℹ️ يعمل حالياً بالبيانات التجريبية المحاكية (250 حالة)"
 
-# تدريب النموذج
 scaler, mlp_heal, mlp_risk, acc_heal, acc_risk = train_ann_models(df_source)
 
-# ==========================================
-# الواجهة الرئيسية للتطبيق
-# ==========================================
 st.title("🔬 نظام دعم القرار السريري لليشمانيا الجلدية (CL-AI)")
 st.caption("أداة ذكاء اصطناعي مبنية على الشبكات العصبية الاصطناعية (MLP) للتنبؤ بمعدل الالتئام والمضاعفات البكتيرية")
 
-# شريط حالة النموذج ودقته
 m1, m2, m3 = st.columns(3)
 m1.info(data_status)
 m2.metric("دقة التنبؤ بمعدل الالتئام", f"{acc_heal:.1f}%")
@@ -136,7 +107,6 @@ m3.metric("دقة التنبؤ بخطر المضاعفات", f"{acc_risk:.1f}%")
 
 st.divider()
 
-# تقسيم الشاشة لإدخال بيانات المريض الجديد
 col_lab, col_clin = st.columns(2)
 
 with col_lab:
@@ -157,9 +127,6 @@ with col_clin:
 
 st.divider()
 
-# ==========================================
-# التحليل التنبؤي وتوليد التقرير
-# ==========================================
 if st.button("🔍 إجراء التحليل التنبؤي وإصدار التقرير", type="primary", use_container_width=True):
     s_val = 1 if "موجودة" in s_pyogenes_in else 0
     log_cfu_val = np.log10(max(cfu_in, 1))
@@ -168,15 +135,9 @@ if st.button("🔍 إجراء التحليل التنبؤي وإصدار الت�
     site_val = site_map[site_in]
 
     input_df = pd.DataFrame([{
-        'S_pyogenes': s_val,
-        'Log_CFU': log_cfu_val,
-        'Resistance_Score': res_in,
-        'Parasite_Load': para_in,
-        'Age': age_in,
-        'Gender': gender_val,
-        'Lesion_Duration': dur_in,
-        'Lesion_Size': size_in,
-        'Anatomical_Site': site_val
+        'S_pyogenes': s_val, 'Log_CFU': log_cfu_val, 'Resistance_Score': res_in,
+        'Parasite_Load': para_in, 'Age': age_in, 'Gender': gender_val,
+        'Lesion_Duration': dur_in, 'Lesion_Size': size_in, 'Anatomical_Site': site_val
     }])
 
     input_scaled = scaler.transform(input_df)
@@ -191,41 +152,44 @@ if st.button("🔍 إجراء التحليل التنبؤي وإصدار الت�
     r_col1, r_col2 = st.columns(2)
 
     if risk_pred == 1:
-        risk_text = f"مرتفع (High Risk - {risk_prob:.1f}%)"
-        rec_text = "يُوصى بالتدخل الفوري بالمضادات الحيوية الجهازية/الموضعية بناءً على نتيجة اختبار الحساسية (AST)."
-        r_col1.error(f"⚠️ **خطر المضاعفات الثانوية:** {risk_text}\n\n{rec_text}")
+        risk_text = f"High Risk ({risk_prob:.1f}%)"
+        rec_text = "Immediate antibiotic intervention recommended based on AST."
+        r_col1.error(f"⚠️ **خطر المضاعفات الثانوية: مرتفع ({risk_prob:.1f}%)**\n\nيُوصى بالتدخل الفوري بالمضادات الحيوية بناءً على نتيجة اختبار الحساسية (AST).")
     else:
-        risk_text = f"منخفض (Low Risk - {risk_prob:.1f}%)"
-        rec_text = "لا حاجة لتدخل عاجل بالمضادات الحيوية؛ يُكتفى بالعلاج القياسي لليشمانيا والعناية الموضعية بالجرح."
-        r_col1.success(f"✅ **خطر المضاعفات الثانوية:** {risk_text}\n\n{rec_text}")
+        risk_text = f"Low Risk ({risk_prob:.1f}%)"
+        rec_text = "No urgent systemic antibiotics needed; standard antileishmanial care."
+        r_col1.success(f"✅ **خطر المضاعفات الثانوية: منخفض ({risk_prob:.1f}%)**\n\nلا حاجة لمضادات حيوية جهازية عاجلة، يُكتفى بالعلاج القياسي لليشمانيا والعناية الموضعية.")
 
     if heal_pred == 1:
-        heal_text = f"بطيء / مزمن (Prolonged - {heal_prob:.1f}%)"
-        heal_note = "احتمالية مرتفعة لتأخر الالتئام أو حدوث تندب دائم؛ يتطلب جدول متابعة سريرية مكثف."
-        r_col2.warning(f"⏳ **معدل الالتئام المتوقع:** {heal_text}\n\n{heal_note}")
+        heal_text = f"Prolonged / Chronic ({heal_prob:.1f}%)"
+        heal_note = "High risk of delayed healing or scarring; requires close clinical follow-up."
+        r_col2.warning(f"⏳ **معدل الالتئام المتوقع: بطيء / مزمن ({heal_prob:.1f}%)**\n\nاحتمالية مرتفعة لتأخر الالتئام أو حدوث تندب دائم؛ يتطلب متابعة سريرية مكثف.")
     else:
-        heal_text = f"سريع (Fast Healing - {100 - heal_prob:.1f}%)"
-        heal_note = "استجابة متوقعة جيدة ضمن الإطار الزمني الطبيعي للعلاج."
-        r_col2.info(f"⚡ **معدل الالتئام المتوقع:** {heal_text}\n\n{heal_note}")
+        heal_text = f"Fast Healing ({100 - heal_prob:.1f}%)"
+        heal_note = "Good expected response within standard treatment timeframe."
+        r_col2.info(f"⚡ **معدل الالتئام المتوقع: سريع ({100 - heal_prob:.1f}%)**\n\nاستجابة متوقعة جيدة ضمن الإطار الزمني الطبيعي للعلاج.")
 
-    # تجهيز تقرير نصي قابل للطباعة والتحميل
-    report_content = f"""============================================================
-    CLINICAL DECISION SUPPORT REPORT - CUTANEOUS LEISHMANIASIS
-============================================================
-Patient ID:          {patient_id}
-Age / Gender:        {age_in} yrs / {gender_in}
-Lesion Details:      Size: {size_in} mm | Duration: {dur_in} weeks | Site: {site_in}
-------------------------------------------------------------
-MICROBIOLOGY & PARASITOLOGY DATA:
-- S. pyogenes:       {s_pyogenes_in}
-- Total Bacterial Load: {cfu_in:,} CFU/mL
-- Resistance Score:  {res_in} resistant antibiotics
-- Parasite Load:     +{para_in} (Giemsa smear)
-------------------------------------------------------------
-ARTIFICIAL NEURAL NETWORK (ANN) PREDICTIONS:
-1. Secondary Complication Risk: {risk_text}
-   Clinical Action: {rec_text}
+    report_lines = [
+        "============================================================",
+        "CLINICAL DECISION SUPPORT REPORT - CUTANEOUS LEISHMANIASIS",
+        "============================================================",
+        f"Patient ID: {patient_id} | Age: {age_in} yrs | Gender: {gender_in}",
+        f"Lesion Size: {size_in} mm | Duration: {dur_in} weeks | Site: {site_in}",
+        "------------------------------------------------------------",
+        f"S. pyogenes: {s_pyogenes_in} | Total Load: {cfu_in:,} CFU/mL",
+        f"Resistance Score: {res_in} | Parasite Load: +{para_in}",
+        "------------------------------------------------------------",
+        f"1. Secondary Complication Risk: {risk_text}",
+        f"   Action: {rec_text}",
+        f"2. Expected Healing Rate: {heal_text}",
+        f"   Note: {heal_note}",
+        "============================================================"
+    ]
+    report_content = "\n".join(report_lines)
 
-2. Expected Healing Rate:       {heal_text}
-   Prognosis Note:  {heal_note}
-============================================================
+    st.download_button(
+        label="🖨️ تحميل تقرير المريض للطباعة (Text Report)",
+        data=report_content,
+        file_name=f"Report_{patient_id}.txt",
+        mime="text/plain"
+    )
